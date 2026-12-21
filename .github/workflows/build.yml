@@ -37,59 +37,12 @@ jobs:
 
       - name: Setup Android SDK + NDK
         run: |
-          SYS_SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          SDK_ROOT="$HOME/android-sdk"
-          mkdir -p "$SDK_ROOT/cmdline-tools"
-
-          if [ -d "$SYS_SDK" ]; then
-            cp -rn "$SYS_SDK"/* "$SDK_ROOT/" 2>/dev/null || true
-          fi
-
-          SDKMANAGER=$(find "$SDK_ROOT" -name "sdkmanager" -type f 2>/dev/null | head -n 1 || true)
-          if [ -z "$SDKMANAGER" ]; then
-            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
-            unzip -q /tmp/cmdtools.zip -d "$SDK_ROOT/cmdline-tools"
-            mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
-            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          fi
-
-          chmod +x "$SDKMANAGER"
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "sdk.dir=$SDK_ROOT" > proj/local.properties
-
-          set +o pipefail
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
-            "platform-tools" \
-            "platforms;android-34" \
-            "build-tools;34.0.0" \
-            "cmake;3.22.1" \
-            "ndk;26.1.10909125"
-
-      - name: Patch LibraryActivity.kt
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          matches = list(Path("proj").rglob("LibraryActivity.kt"))
-          print("FOUND:", matches)
-          for p in matches:
-              lines = p.read_text(encoding="utf-8").splitlines(keepends=True)
-              start = max(0, 44)
-              end = min(len(lines), 65)
-              for i in range(start, end):
-                  print(f"{i+1}: {lines[i]}", end="")
-              if len(lines) >= 53:
-                  line = lines[52]
-                  if "=" in line and ":" not in line.split("=", 1)[0]:
-                      lhs, rhs = line.split("=", 1)
-                      indent = len(lhs) - len(lhs.lstrip())
-                      name = lhs.strip().removeprefix("val ").removeprefix("var ").strip()
-                      kw = "var " if lhs.lstrip().startswith("var ") else "val "
-                      lines[52] = (" " * indent) + kw + name + ": Any =" + rhs
-                      p.write_text("".join(lines), encoding="utf-8")
-                      print("PATCHED:", p)
-          PY
+          yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          sdkmanager --sdk_root="$SDK_ROOT" "ndk;26.1.10909125" "cmake;3.22.1" "platforms;android-34" "build-tools;34.0.0"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -98,11 +51,14 @@ jobs:
       - name: Build release APK
         working-directory: proj
         run: |
-          if [ -x ./gradlew ]; then
-            ./gradlew assembleRelease --no-daemon --stacktrace
-          else
-            gradle assembleRelease --no-daemon --stacktrace
-          fi
+          set -o pipefail
+          gradle assembleRelease --no-daemon 2>&1 | tee ../build.log
+
+      - name: Show only the errors
+        if: failure()
+        run: |
+          echo "=========== ERRORS ONLY ==========="
+          grep -E "^e: |error:|undefined reference|FAILED|What went wrong" -A2 build.log | head -80
 
       - name: Collect APK
         run: |
