@@ -67,6 +67,30 @@ jobs:
             "cmake;3.22.1" \
             "ndk;26.1.10909125"
 
+      - name: Patch LibraryActivity.kt
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          matches = list(Path("proj").rglob("LibraryActivity.kt"))
+          print("FOUND:", matches)
+          for p in matches:
+              lines = p.read_text(encoding="utf-8").splitlines(keepends=True)
+              start = max(0, 44)
+              end = min(len(lines), 65)
+              for i in range(start, end):
+                  print(f"{i+1}: {lines[i]}", end="")
+              if len(lines) >= 53:
+                  line = lines[52]
+                  if "=" in line and ":" not in line.split("=", 1)[0]:
+                      lhs, rhs = line.split("=", 1)
+                      indent = len(lhs) - len(lhs.lstrip())
+                      name = lhs.strip().removeprefix("val ").removeprefix("var ").strip()
+                      kw = "var " if lhs.lstrip().startswith("var ") else "val "
+                      lines[52] = (" " * indent) + kw + name + ": Any =" + rhs
+                      p.write_text("".join(lines), encoding="utf-8")
+                      print("PATCHED:", p)
+          PY
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
